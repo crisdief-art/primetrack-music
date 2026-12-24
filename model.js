@@ -35,7 +35,7 @@
     return {
       id: j.id, title: str(j.title), artist: str(j.artist), kind: j.kind === 'album' ? 'album' : 'single',
       description: str(j.description), createdAt: dateOrNull(j.createdAt) || new Date().toISOString(),
-      plannedDate: dateOrNull(j.plannedDate), sentAt: dateOrNull(j.sentAt),
+      plannedDate: dateOrNull(j.plannedDate), sentAt: dateOrNull(j.sentAt), makeSentAt: dateOrNull(j.makeSentAt),
       tracks: Array.isArray(j.tracks) ? j.tracks.map(mediaRef).filter(Boolean) : [],
       cover: mediaRef(j.cover), video: mediaRef(j.video),
       confirmed: Array.isArray(j.confirmed) ? platforms.filter((p) => j.confirmed.includes(p)) : [],
@@ -60,6 +60,18 @@
     return !!u && u.protocol === 'https:' && (u.hostname === 'make.com' || u.hostname.endsWith('.make.com')) && u.pathname.split('/').includes('scenarios');
   }
 
+  function allowedHookUrl(v) {
+    const u = parseUrl(v);
+    return !!u && u.protocol === 'https:' && /^hook\.[a-z0-9-]+\.make\.com$/.test(u.hostname) && u.pathname.length > 8 && !u.search && !u.username;
+  }
+  // What the app sends to the PrimeTrack Music scenario in Make (no files, only names and sizes).
+  const makePayload = (r, key, now) => ({
+    key, release_id: r.id, title: r.title, artist: r.artist, kind: r.kind, caption: caption(r),
+    planned_date: r.plannedDate ? r.plannedDate.slice(0, 10) : '', video_name: r.video ? r.video.name : '',
+    video_bytes: r.video ? String(r.video.bytes) : '', tracks: r.tracks.map((t) => t.name).join('\n'),
+    cover_name: r.cover ? r.cover.name : '', sent_at: now,
+  });
+
   const encode = (cfg, releases) => JSON.stringify({ version: 1, config: cfg, releases });
   function decode(text) {
     const j = JSON.parse(text);
@@ -71,5 +83,5 @@
   const prettyBytes = (n) => (n >= 1000000 ? (n / 1000000).toFixed(1) + ' MB' : (n / 1000).toFixed(0) + ' KB');
 
   root.PT = { platforms, socialVideoLimit, isMp4, ready, socialSizeEligible, allConfirmed, caption, markSent, confirm,
-    release, config, defaultConfig, allowedDriveUrl, allowedMakeUrl, encode, decode, prettyBytes };
+    release, config, defaultConfig, allowedDriveUrl, allowedMakeUrl, allowedHookUrl, makePayload, encode, decode, prettyBytes };
 })(typeof window !== 'undefined' ? window : globalThis);

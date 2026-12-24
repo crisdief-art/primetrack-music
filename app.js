@@ -27,6 +27,37 @@
   function writeLocal() {
     try { localStorage.setItem(LOCAL_KEY, PT.encode(S.cfg, S.releases)); return true; } catch (_) { return false; }
   }
+  const MAKE_KEY = 'primetrack.make.v1';
+  let makeMem = null;
+  function readMake() {
+    try { const j = JSON.parse(localStorage.getItem(MAKE_KEY) || 'null'); if (j && typeof j.url === 'string' && typeof j.key === 'string') return j; } catch (_) {}
+    return makeMem || { url: '', key: '' };
+  }
+  function writeMake(m) {
+    makeMem = m;
+    try { localStorage.setItem(MAKE_KEY, JSON.stringify(m)); return true; } catch (_) { return false; }
+  }
+  async function sendToMake(r) {
+    const m = readMake();
+    if (!PT.allowedHookUrl(m.url) || !m.key) {
+      toast(tr('Cole o endereço e a chave do Make em Configurações.', 'Paste the Make address and key in Settings.'), true);
+      S.detail = null; S.view = 'settings'; render(); return;
+    }
+    S.busy = true; render();
+    const now = new Date().toISOString();
+    let ok = false;
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+      const res = await fetch(m.url, { method: 'POST', body: new URLSearchParams(PT.makePayload(r, m.key, now)), signal: ctl.signal });
+      clearTimeout(t);
+      const j = await res.json().catch(() => null);
+      ok = res.ok && !!j && j.ok === true;
+    } catch (_) { ok = false; }
+    S.busy = false;
+    if (ok) { await saveRelease({ ...find(r.id), makeSentAt: now }); toast(tr('Enviado ao Make.', 'Sent to Make.')); }
+    else toast(tr('O Make não confirmou o envio. Confira o endereço e a chave em Configurações.', 'Make did not confirm. Check the address and key in Settings.'), true);
+    render();
+  }
   const releasePath = (id) => 'data/users/' + uid + '/' + id;
   const configPath = () => 'data/users/' + uid + '/lists/config/main';
 
@@ -222,12 +253,20 @@
       '<label>' + esc(tr('Pasta PUBLICAR do Google Drive', 'Google Drive PUBLICAR folder')) + '<input id="c-drive" type="url" inputmode="url" value="' + esc(c.driveUrl) + '" placeholder="https://drive.google.com/drive/folders/..."></label><em id="e-drive" class="err"></em>' +
       '<label>' + esc(tr('Link do cenário Make', 'Make scenario URL')) + '<input id="c-make" type="url" inputmode="url" value="' + esc(c.makeUrl) + '" placeholder="https://us2.make.com/.../scenarios/..."></label><em id="e-make" class="err"></em>' +
       '<button class="fill" type="submit">' + esc(tr('Salvar configurações', 'Save settings')) + '</button></form>' +
+      makeSection() +
       '<h2>' + esc(tr('Seus dados', 'Your data')) + '</h2><p>' + esc(where) + '</p>' +
       '<div class="row wrap"><button class="btn" data-act="backup">' + icon('copy') + esc(tr('Copiar backup JSON', 'Copy JSON backup')) + '</button></div>' +
       '<h3>' + esc(tr('Trazer um backup', 'Restore a backup')) + '</h3><p>' + esc(tr('Cole aqui o backup JSON copiado na versão antiga do app. Lançamentos com o mesmo código são substituídos.', 'Paste a JSON backup copied from the earlier app. Releases with the same id are replaced.')) + '</p>' +
       '<textarea id="importbox" rows="4" placeholder="{&quot;version&quot;:1, ...}"></textarea><button class="btn" data-act="import">' + esc(tr('Importar backup', 'Import backup')) + '</button>';
   }
 
+  function makeSection() {
+    const m = readMake();
+    return '<h2>' + esc(tr('Envio para o Make', 'Sending to Make')) + '</h2><p>' + esc(tr('Cole uma vez o endereço e a chave do cenário PrimeTrack Music. Eles ficam guardados só neste aparelho, fora do backup.', 'Paste the PrimeTrack Music scenario address and key once. They stay on this device only, outside the backup.')) + '</p>' +
+      '<form id="makeform" novalidate><label>' + esc(tr('Endereço do cenário (webhook)', 'Scenario address (webhook)')) + '<input id="m-url" type="url" inputmode="url" autocomplete="off" value="' + esc(m.url) + '" placeholder="https://hook.us2.make.com/..."></label><em id="e-murl" class="err"></em>' +
+      '<label>' + esc(tr('Chave', 'Key')) + '<input id="m-key" type="password" autocomplete="off" value="' + esc(m.key) + '" placeholder="pt-..."></label><em id="e-mkey" class="err"></em>' +
+      '<button class="fill" type="submit">' + esc(tr('Salvar envio para o Make', 'Save Make sending')) + '</button></form>';
+  }
   function detail(r) {
     const [st] = statusOf(r);
     const check = (done, t, s) => '<li>' + icon(done ? 'ok' : 'todo') + '<span><b>' + esc(t) + '</b><small>' + esc(s) + '</small></span></li>';
@@ -248,7 +287,10 @@
       (r.sentAt ? '<p class="okline">' + esc(tr('Envio informado manualmente em', 'Upload manually recorded on') + ' ' + fmtDate(r.sentAt)) + '</p>'
         : '<button class="btn" data-act="sent" data-id="' + esc(r.id) + '"' + (canSend ? '' : ' disabled') + '>' + icon('cloud') + esc(tr('Marcar envio realizado', 'Mark upload completed')) + '</button>') +
       '<h3>' + esc(tr('Confirmação manual nas redes', 'Manual social confirmation')) + '</h3><p class="warn small">' + esc(tr('Marque apenas após verificar a publicação real na rede.', 'Check only after verifying the actual post on the platform.')) + '</p>' +
-      PT.platforms.map((p) => '<label class="tick"><input type="checkbox" data-act="confirm" data-id="' + esc(r.id) + '" data-p="' + p + '"' + (r.confirmed.includes(p) ? ' checked' : '') + (r.sentAt && !S.busy ? '' : ' disabled') + '> ' + p + '</label>').join('');
+      PT.platforms.map((p) => '<label class="tick"><input type="checkbox" data-act="confirm" data-id="' + esc(r.id) + '" data-p="' + p + '"' + (r.confirmed.includes(p) ? ' checked' : '') + (r.sentAt && !S.busy ? '' : ' disabled') + '> ' + p + '</label>').join('') +
+      '<h3>' + esc(tr('Registro no Make', 'Record in Make')) + '</h3><p class="small">' + esc(tr('Manda título, artista, legenda, data e nomes dos arquivos para o banco PrimeTrack Music no Make. Não publica nada nas redes.', 'Sends title, artist, caption, date and file names to the PrimeTrack Music store in Make. It does not post anything.')) + '</p>' +
+      (r.makeSentAt ? '<p class="okline">' + esc(tr('Enviado ao Make em', 'Sent to Make on') + ' ' + fmtDate(r.makeSentAt)) + '</p>' : '') +
+      '<button class="btn" data-act="tomake" data-id="' + esc(r.id) + '"' + (S.busy ? ' disabled' : '') + '>' + icon('link') + esc(r.makeSentAt ? tr('Enviar de novo para o Make', 'Send to Make again') : tr('Enviar para o Make', 'Send to Make')) + '</button>';
   }
 
   function editorView() {
@@ -342,6 +384,7 @@
     else if (act === 'copycap') copy(PT.caption(find(id)), tr('Legenda copiada', 'Caption copied'));
     else if (act === 'backup') copy(PT.encode(S.cfg, S.releases), tr('Backup de metadados copiado.', 'Metadata backup copied.'));
     else if (act === 'upload') uploadLocal();
+    else if (act === 'tomake') sendToMake(find(id));
     else if (act === 'import') {
       let data;
       try { data = PT.decode(document.getElementById('importbox').value.trim()); }
@@ -394,6 +437,15 @@
   app.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (ev.target.id === 'relform') return submitEditor();
+    if (ev.target.id === 'makeform') {
+      const url = document.getElementById('m-url').value.trim(), key = document.getElementById('m-key').value.trim();
+      const eu = url && !PT.allowedHookUrl(url) ? tr('Use o endereço de webhook do Make (https://hook...make.com/...)', 'Use the Make webhook address (https://hook...make.com/...)') : '';
+      const ek = url && !key ? tr('Cole a chave também', 'Paste the key too') : '';
+      document.getElementById('e-murl').textContent = eu; document.getElementById('e-mkey').textContent = ek;
+      if (eu || ek) return;
+      toast(writeMake({ url, key }) ? tr('Envio para o Make salvo neste aparelho.', 'Make sending saved on this device.') : tr('Salvo só até fechar o app: este navegador não guarda dados.', 'Saved until you close the app: this browser does not keep data.'), false);
+      return;
+    }
     if (ev.target.id === 'cfgform') {
       const v = (id) => document.getElementById(id).value.trim();
       const artist = v('c-artist'), drive = v('c-drive'), make = v('c-make');
